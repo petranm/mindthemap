@@ -1,0 +1,6 @@
+{
+  "name": "DenkVeld — Mindmap Studio",
+  "description": "Professionele mindmap-applicatie voor iPad Pro en Windows 11 met lokale apparaatopslag, automatische back-ups, import/export en gebruikersbeheer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
