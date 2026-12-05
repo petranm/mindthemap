@@ -38,6 +38,11 @@ async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T
   const res = await fetch(path, { ...options, headers });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    if (res.status === 404 && !data?.error) {
+      throw new Error(
+        'Aanmeldserver niet bereikbaar (404). Open de actieve applicatie-URL of herstart de server.'
+      );
+    }
     throw new Error(data?.error || `Fout bij verzoek (${res.status})`);
   }
   return data as T;

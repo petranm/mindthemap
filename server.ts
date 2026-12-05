@@ -649,6 +649,10 @@ async function startServer() {
     res.json({ ok: true, log });
   });
 
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API-eindpunt niet gevonden.' });
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       server: { middlewareMode: true },
