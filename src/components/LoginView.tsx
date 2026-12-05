@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Lock,
   Mail,
@@ -38,6 +38,33 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [error, setError] = useState<string | null>(authError);
   const [info, setInfo] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    setError(authError);
+  }, [authError]);
+
+  const handleQuickReset = async () => {
+    const targetEmail = email.trim();
+    if (!targetEmail) {
+      setMode('reset');
+      setError(null);
+      return;
+    }
+    setError(null);
+    setInfo(null);
+    setLoading(true);
+    try {
+      await requestPasswordReset(targetEmail);
+      setMode('reset');
+      setInfo(
+        `Wachtwoord-herstellink verzonden naar ${targetEmail}. Controleer ook uw spammap.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Verzenden mislukt.');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -359,9 +386,23 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 {error && (
                   <div
                     role="alert"
-                    className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-sm text-red-700 dark:text-red-300"
+                    className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-sm text-red-700 dark:text-red-300 space-y-2.5"
                   >
-                    {error}
+                    <p>{error}</p>
+                    {mode !== 'reset' && (
+                      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={handleQuickReset}
+                          className="text-xs font-semibold underline underline-offset-2 text-red-800 dark:text-red-200 hover:opacity-80 cursor-pointer"
+                        >
+                          {email.trim()
+                            ? `Wachtwoord-herstellink sturen naar ${email.trim()}`
+                            : 'Wachtwoord opnieuw instellen'}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
 

@@ -61,13 +61,20 @@ export function detectDeviceLabel(): string {
 
 function mapFirebaseAuthError(err: unknown): Error {
   const code = (err as { code?: string })?.code || '';
+  if (code) {
+    console.error('Firebase Auth error:', code);
+  }
   switch (code) {
     case 'auth/invalid-credential':
     case 'auth/user-not-found':
     case 'auth/wrong-password':
-      return new Error('Onjuist e-mailadres of wachtwoord.');
+      return new Error(
+        'Onjuist e-mailadres of wachtwoord. Weet u het wachtwoord niet zeker? Gebruik "Wachtwoord vergeten?" hieronder.'
+      );
     case 'auth/email-already-in-use':
-      return new Error('Er bestaat al een account met dit e-mailadres.');
+      return new Error(
+        'Er bestaat al een account met dit e-mailadres. Gebruik "Inloggen" of vraag via "Wachtwoord vergeten?" een herstellink aan.'
+      );
     case 'auth/weak-password':
       return new Error('Het wachtwoord moet minimaal 6 tot 8 tekens bevatten.');
     case 'auth/invalid-email':
@@ -80,6 +87,14 @@ function mapFirebaseAuthError(err: unknown): Error {
       return new Error('Te veel pogingen. Wacht even en probeer het daarna opnieuw.');
     case 'auth/requires-recent-login':
       return new Error('Log opnieuw in om uw wachtwoord te wijzigen.');
+    case 'auth/unauthorized-domain':
+      return new Error(
+        'Dit domein is nog niet toegevoegd bij Firebase Authentication → Settings → Authorized domains.'
+      );
+    case 'auth/network-request-failed':
+      return new Error('Geen verbinding met Firebase. Controleer uw internetverbinding.');
+    case 'auth/user-disabled':
+      return new Error('Dit account is uitgeschakeld in Firebase Authentication.');
     default:
       return err instanceof Error ? err : new Error('Aanmelden mislukt.');
   }
@@ -118,14 +133,15 @@ async function ensureUserProfile(fbUser: FirebaseUser): Promise<UserProfile> {
   const email = (fbUser.email || '').toLowerCase();
   if (!snap.exists()) {
     const role: UserRole = BOOTSTRAP_ADMIN_EMAILS.has(email) ? 'admin' : 'editor';
-    const username =
+    const rawName =
       fbUser.displayName?.trim() ||
       (email === 'petranmeertens.pm@gmail.com' ? 'Petran' : email.split('@')[0] || 'Gebruiker');
+    const username = rawName.length >= 2 ? rawName.slice(0, 80) : 'Gebruiker';
     try {
       await setDoc(doc(db, 'users', fbUser.uid), {
         uid: fbUser.uid,
         email,
-        username: username.slice(0, 80),
+        username,
         role,
         active: true,
         createdAt: serverTimestamp(),
@@ -205,12 +221,21 @@ export function subscribeToAuthState(callback: (state: AuthSessionState) => void
         error: null,
       });
     } catch (err) {
+      let friendly = err instanceof Error ? err.message : 'Kon profiel niet laden.';
+      if (friendly.startsWith('{') && friendly.includes('"operationType"')) {
+        try {
+          const parsed = JSON.parse(friendly) as { error?: string };
+          friendly = `Kon gebruikersprofiel niet ophalen uit Firestore (${parsed.error || 'toegang geweigerd'}).`;
+        } catch {
+          // keep original message
+        }
+      }
       callback({
         authReady: true,
         firebaseUser: fbUser,
         profile: null,
         needsEmailVerification: false,
-        error: err instanceof Error ? err.message : 'Kon profiel niet laden.',
+        error: friendly,
       });
     }
   });
