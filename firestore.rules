@@ -1,0 +1,276 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrapAdminEmail() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'petranmeertens.pm@gmail.com' ||
+        request.auth.token.email == 'petran.han@gmail.com'
+      );
+    }
+
+    function hasUserDoc() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function callerUserDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        isBootstrapAdminEmail() ||
+        (hasUserDoc() && callerUserDoc().role == 'admin' && callerUserDoc().active == true)
+      );
+    }
+
+    function isActiveNonViewer() {
+      return isVerifiedUser() && (
+        isBootstrapAdminEmail() ||
+        (hasUserDoc() && callerUserDoc().active == true && (callerUserDoc().role == 'admin' || callerUserDoc().role == 'editor'))
+      );
+    }
+
+    // Validation Blueprints
+    function isValidUserAccount(data, expectedUid) {
+      return data.keys().hasAll(['uid', 'email', 'username', 'role', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'username', 'role', 'active', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == expectedUid
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 150
+        && data.username is string && data.username.size() >= 2 && data.username.size() <= 80
+        && data.role in ['admin', 'editor', 'viewer']
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProjectMeta(data, expectedProjectId) {
+      return data.keys().hasAll([
+          'id', 'title', 'description', 'layout', 'ownerId', 'ownerName',
+          'ownerEmail', 'nodeCount', 'version', 'sharedWithWorkspace',
+          'lastAction', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'description', 'layout', 'ownerId', 'ownerName',
+          'ownerEmail', 'nodeCount', 'version', 'sharedWithWorkspace',
+          'lastAction', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == expectedProjectId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.description is string && data.description.size() <= 500
+        && data.layout in ['radial', 'tree', 'timeline', 'free']
+        && isValidId(data.ownerId)
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80
+        && data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 150
+        && data.nodeCount is int && data.nodeCount >= 1 && data.nodeCount <= 2000
+        && data.version is int && data.version >= 1
+        && data.sharedWithWorkspace is bool
+        && data.lastAction is string && data.lastAction.size() >= 1 && data.lastAction.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSnapshot(data, expectedProjectId) {
+      return data.keys().hasAll([
+          'projectId', 'ownerId', 'title', 'description', 'layout',
+          'version', 'nodes', 'crossLinks', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'projectId', 'ownerId', 'title', 'description', 'layout',
+          'version', 'nodes', 'crossLinks', 'updatedAt'
+        ])
+        && isValidId(data.projectId)
+        && data.projectId == expectedProjectId
+        && isValidId(data.ownerId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.description is string && data.description.size() <= 500
+        && data.layout in ['radial', 'tree', 'timeline', 'free']
+        && data.version is int && data.version >= 1
+        && data.nodes is list && data.nodes.size() >= 1 && data.nodes.size() <= 500
+        && data.nodes[0] is map
+        && data.crossLinks is list && data.crossLinks.size() <= 500
+        && (data.crossLinks.size() == 0 || data.crossLinks[0] is map)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data, expectedLogId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'userEmail', 'username', 'projectId',
+          'projectTitle', 'action', 'details', 'deviceInfo', 'timestamp'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'userEmail', 'username', 'projectId',
+          'projectTitle', 'action', 'details', 'deviceInfo', 'timestamp'
+        ])
+        && isValidId(data.id)
+        && data.id == expectedLogId
+        && isValidId(data.userId)
+        && data.userEmail is string && data.userEmail.size() >= 3 && data.userEmail.size() <= 150
+        && data.username is string && data.username.size() >= 1 && data.username.size() <= 80
+        && data.projectId is string && data.projectId.size() >= 1 && data.projectId.size() <= 128
+        && data.projectTitle is string && data.projectTitle.size() >= 1 && data.projectTitle.size() <= 140
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 100
+        && data.details is string && data.details.size() <= 400
+        && data.deviceInfo is string && data.deviceInfo.size() >= 1 && data.deviceInfo.size() <= 100
+        && data.timestamp is timestamp;
+    }
+
+    // Users Collection (PII-Isolated)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isVerifiedUser() && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId)
+        && isVerifiedUser()
+        && isValidUserAccount(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId)
+            && incoming().active == true
+            && (
+              (isBootstrapAdminEmail() && incoming().role == 'admin') ||
+              incoming().role == 'editor'
+            )
+          )
+        );
+
+      allow update: if isValidId(userId)
+        && isVerifiedUser()
+        && isValidUserAccount(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'active', 'username', 'updatedAt'])) ||
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'updatedAt']))
+        );
+
+      allow delete: if isValidId(userId) && isAdmin() && userId != request.auth.uid;
+    }
+
+    // Projects Collection
+    match /projects/{projectId} {
+      allow get: if isValidId(projectId) && isVerifiedUser() && (
+        existing().ownerId == request.auth.uid ||
+        existing().sharedWithWorkspace == true ||
+        isAdmin()
+      );
+
+      allow list: if isVerifiedUser() && (
+        resource.data.ownerId == request.auth.uid ||
+        resource.data.sharedWithWorkspace == true ||
+        isAdmin()
+      );
+
+      allow create: if isValidId(projectId)
+        && isActiveNonViewer()
+        && isValidProjectMeta(incoming(), projectId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(projectId)
+        && isVerifiedUser()
+        && isValidProjectMeta(incoming(), projectId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().ownerEmail == existing().ownerEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'description', 'layout', 'ownerName', 'nodeCount',
+            'version', 'sharedWithWorkspace', 'lastAction', 'updatedAt'
+          ])) ||
+          (existing().ownerId == request.auth.uid && isActiveNonViewer() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'description', 'layout', 'ownerName', 'nodeCount',
+            'version', 'sharedWithWorkspace', 'lastAction', 'updatedAt'
+          ]))
+        );
+
+      allow delete: if isValidId(projectId) && isVerifiedUser() && (
+        existing().ownerId == request.auth.uid || isAdmin()
+      );
+
+      // Shared Snapshots Subcollection (Master Gate)
+      match /snapshots/{snapshotId} {
+        function parentProject() {
+          return get(/databases/$(database)/documents/projects/$(projectId)).data;
+        }
+
+        allow get: if isValidId(projectId) && isValidId(snapshotId) && isVerifiedUser() && (
+          parentProject().ownerId == request.auth.uid ||
+          parentProject().sharedWithWorkspace == true ||
+          isAdmin()
+        );
+
+        allow list: if isValidId(projectId) && isVerifiedUser() && (
+          parentProject().ownerId == request.auth.uid ||
+          parentProject().sharedWithWorkspace == true ||
+          isAdmin()
+        );
+
+        allow create, update: if isValidId(projectId) && isValidId(snapshotId)
+          && isActiveNonViewer()
+          && exists(/databases/$(database)/documents/projects/$(projectId))
+          && (parentProject().ownerId == request.auth.uid || isAdmin())
+          && isValidSnapshot(incoming(), projectId)
+          && incoming().ownerId == parentProject().ownerId
+          && incoming().updatedAt == request.time;
+
+        allow delete: if isValidId(projectId) && isValidId(snapshotId) && isVerifiedUser() && (
+          parentProject().ownerId == request.auth.uid || isAdmin()
+        );
+      }
+    }
+
+    // Audit Logs Collection (Append-Only)
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isValidId(logId)
+        && isVerifiedUser()
+        && isValidAuditLog(incoming(), logId)
+        && incoming().userId == request.auth.uid
+        && incoming().timestamp == request.time;
+
+      allow update, delete: if false;
+    }
+  }
+}

@@ -25,6 +25,7 @@ import {
   fetchSharedProjects,
   logoutSession,
   recordAuditEvent,
+  subscribeToAuthState,
   syncProjectToRegistry,
 } from './lib/api';
 import {
@@ -52,6 +53,10 @@ import { ExportImportModal } from './components/ExportImportModal';
 type AppTab = 'workspace' | 'capabilities' | 'backups' | 'admin';
 
 export default function App() {
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [needsVerification, setNeedsVerification] = useState<boolean>(false);
+  const [pendingEmail, setPendingEmail] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [user, setUser] = useState<UserProfile | null>(null);
   const [activeTab, setActiveTab] = useState<AppTab>('workspace');
   const [darkMode, setDarkMode] = useState<boolean>(false);
@@ -137,11 +142,21 @@ export default function App() {
     [refreshSharedList]
   );
 
-  const handleLoginSuccess = async (loggedInUser: UserProfile) => {
-    setUser(loggedInUser);
-    setActiveTab('workspace');
-    await initializeWorkspace(loggedInUser);
-  };
+  useEffect(() => {
+    const unsubscribe = subscribeToAuthState((state) => {
+      setAuthReady(state.authReady);
+      setNeedsVerification(state.needsEmailVerification);
+      setPendingEmail(state.firebaseUser?.email || null);
+      setAuthError(state.error);
+      if (state.profile) {
+        setUser(state.profile);
+        initializeWorkspace(state.profile).catch(() => {});
+      } else {
+        setUser(null);
+      }
+    });
+    return unsubscribe;
+  }, [initializeWorkspace]);
 
   const handleLogout = async () => {
     await logoutSession();
@@ -528,8 +543,24 @@ export default function App() {
     }
   };
 
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6">
+        <div className="text-sm font-medium text-slate-600 dark:text-slate-400">
+          Werkruimte laden…
+        </div>
+      </div>
+    );
+  }
+
   if (!user) {
-    return <LoginView onSuccess={handleLoginSuccess} />;
+    return (
+      <LoginView
+        needsVerification={needsVerification}
+        pendingEmail={pendingEmail}
+        authError={authError}
+      />
+    );
   }
 
   const selectedNode = activeProject?.nodes.find((n) => n.id === selectedNodeId) || null;

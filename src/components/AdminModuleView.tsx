@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { UserPlus, Trash2, RefreshCw, Search, KeyRound } from 'lucide-react';
+import { UserPlus, Trash2, RefreshCw, Search, Mail } from 'lucide-react';
 import {
   createAdminUser,
   deleteAdminUser,
   fetchAdminAuditLogs,
   fetchAdminProjects,
   fetchAdminUsers,
+  sendUserPasswordReset,
   updateAdminUser,
 } from '../lib/api';
 import type { AuditLogEntry, ProjectRegistrySummary, UserProfile, UserRole } from '../types';
@@ -29,19 +30,13 @@ export const AdminModuleView: React.FC<AdminModuleViewProps> = ({ currentUser })
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
-  // New user form
   const [newEmail, setNewEmail] = useState('');
   const [newUsername, setNewUsername] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [newRole, setNewRole] = useState<UserRole>('editor');
 
-  // Filters for project changes
   const [logSearch, setLogSearch] = useState('');
   const [selectedProjectId, setSelectedProjectId] = useState('');
-
-  // Reset password modal state
-  const [resetTarget, setResetTarget] = useState<UserProfile | null>(null);
-  const [resetPasswordValue, setResetPasswordValue] = useState('');
 
   const loadAll = async () => {
     setLoading(true);
@@ -82,7 +77,7 @@ export const AdminModuleView: React.FC<AdminModuleViewProps> = ({ currentUser })
       setNewUsername('');
       setNewPassword('');
       setNewRole('editor');
-      setFeedback('Nieuwe gebruiker toegevoegd.');
+      setFeedback('Nieuwe gebruiker toegevoegd en verificatiemail verstuurd.');
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gebruiker aanmaken mislukt.');
@@ -92,6 +87,12 @@ export const AdminModuleView: React.FC<AdminModuleViewProps> = ({ currentUser })
   const handleRoleChange = async (userId: string, role: UserRole) => {
     setError(null);
     setFeedback(null);
+    const activeAdmins = users.filter((u) => u.role === 'admin' && u.active);
+    const target = users.find((u) => u.id === userId);
+    if (target?.role === 'admin' && role !== 'admin' && activeAdmins.length <= 1) {
+      setError('Er moet minimaal één actieve beheerder blijven bestaan.');
+      return;
+    }
     try {
       await updateAdminUser(userId, { role });
       setFeedback('Gebruikersrol bijgewerkt.');
@@ -104,6 +105,11 @@ export const AdminModuleView: React.FC<AdminModuleViewProps> = ({ currentUser })
   const handleToggleActive = async (target: UserProfile) => {
     setError(null);
     setFeedback(null);
+    const activeAdmins = users.filter((u) => u.role === 'admin' && u.active);
+    if (target.role === 'admin' && target.active && activeAdmins.length <= 1) {
+      setError('De laatste actieve beheerder kan niet worden gedeactiveerd.');
+      return;
+    }
     try {
       await updateAdminUser(target.id, { active: !target.active });
       setFeedback(target.active ? 'Account gedeactiveerd.' : 'Account geactiveerd.');
@@ -116,27 +122,27 @@ export const AdminModuleView: React.FC<AdminModuleViewProps> = ({ currentUser })
   const handleDeleteUser = async (target: UserProfile) => {
     setError(null);
     setFeedback(null);
+    if (target.id === currentUser.id) {
+      setError('U kunt uw eigen account niet verwijderen.');
+      return;
+    }
     try {
       await deleteAdminUser(target.id);
-      setFeedback(`Gebruiker ${target.username} verwijderd.`);
+      setFeedback(`Gebruikersprofiel ${target.username} verwijderd.`);
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Verwijderen mislukt.');
     }
   };
 
-  const handleResetPasswordSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!resetTarget) return;
+  const handleSendPasswordReset = async (target: UserProfile) => {
     setError(null);
+    setFeedback(null);
     try {
-      await updateAdminUser(resetTarget.id, { password: resetPasswordValue });
-      setFeedback(`Wachtwoord van ${resetTarget.username} opnieuw ingesteld.`);
-      setResetTarget(null);
-      setResetPasswordValue('');
-      await loadAll();
+      await sendUserPasswordReset(target.email);
+      setFeedback(`Wachtwoord-herstellink verstuurd naar ${target.email}.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Wachtwoord instellen mislukt.');
+      setError(err instanceof Error ? err.message : 'Kon herstellink niet versturen.');
     }
   };
 
@@ -161,7 +167,7 @@ export const AdminModuleView: React.FC<AdminModuleViewProps> = ({ currentUser })
               Beheermodule
             </h1>
             <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-              Beheer gebruikersrollen en bekijk alle wijzigingen in mindmap-projecten.
+              Beheer gebruikersrollen in Firestore en bekijk alle wijzigingen in mindmap-projecten.
             </p>
           </div>
 
@@ -214,7 +220,6 @@ export const AdminModuleView: React.FC<AdminModuleViewProps> = ({ currentUser })
 
         {tab === 'users' ? (
           <div className="space-y-6">
-            {/* Add User Form */}
             <form
               onSubmit={handleCreateUser}
               className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6"
@@ -267,7 +272,6 @@ export const AdminModuleView: React.FC<AdminModuleViewProps> = ({ currentUser })
               </div>
             </form>
 
-            {/* Users Table */}
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse">
@@ -277,7 +281,7 @@ export const AdminModuleView: React.FC<AdminModuleViewProps> = ({ currentUser })
                       <th className="py-3.5 px-5">E-mailadres</th>
                       <th className="py-3.5 px-5">Rol</th>
                       <th className="py-3.5 px-5">Status</th>
-                      <th className="py-3.5 px-5">Laatste aanmelding</th>
+                      <th className="py-3.5 px-5">Bijgewerkt</th>
                       <th className="py-3.5 px-5 text-right">Acties</th>
                     </tr>
                   </thead>
@@ -321,27 +325,24 @@ export const AdminModuleView: React.FC<AdminModuleViewProps> = ({ currentUser })
                         <td className="py-3.5 px-5 font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
                           {u.lastLoginAt
                             ? new Date(u.lastLoginAt).toLocaleString('nl-NL')
-                            : 'Nog niet aangemeld'}
+                            : 'Nog niet'}
                         </td>
                         <td className="py-3.5 px-5">
                           <div className="flex items-center justify-end gap-1.5">
                             <button
                               type="button"
-                              onClick={() => {
-                                setResetTarget(u);
-                                setResetPasswordValue('');
-                              }}
-                              title="Wachtwoord instellen"
+                              onClick={() => handleSendPasswordReset(u)}
+                              title="Wachtwoord-resetmail sturen"
                               className="min-h-[38px] px-2.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-300 flex items-center gap-1 cursor-pointer"
                             >
-                              <KeyRound className="w-3.5 h-3.5" />
-                              <span className="hidden md:inline">Wachtwoord</span>
+                              <Mail className="w-3.5 h-3.5" />
+                              <span className="hidden md:inline">Resetmail</span>
                             </button>
                             {u.id !== currentUser.id && (
                               <button
                                 type="button"
                                 onClick={() => handleDeleteUser(u)}
-                                title="Gebruiker verwijderen"
+                                title="Gebruikersprofiel verwijderen"
                                 className="min-h-[38px] min-w-[38px] rounded-lg hover:bg-red-50 dark:hover:bg-red-950/40 text-slate-400 hover:text-red-600 flex items-center justify-center cursor-pointer"
                               >
                                 <Trash2 className="w-4 h-4" />
@@ -358,7 +359,6 @@ export const AdminModuleView: React.FC<AdminModuleViewProps> = ({ currentUser })
           </div>
         ) : (
           <div className="space-y-6">
-            {/* Registered Projects Overview */}
             {projects.length > 0 && (
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
                 <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800">
@@ -415,7 +415,6 @@ export const AdminModuleView: React.FC<AdminModuleViewProps> = ({ currentUser })
               </div>
             )}
 
-            {/* Audit Logs Filter & Table */}
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
               <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
                 <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -494,48 +493,6 @@ export const AdminModuleView: React.FC<AdminModuleViewProps> = ({ currentUser })
           </div>
         )}
       </div>
-
-      {/* Password Reset Modal */}
-      {resetTarget && (
-        <div
-          onClick={() => setResetTarget(null)}
-          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
-        >
-          <form
-            onClick={(e) => e.stopPropagation()}
-            onSubmit={handleResetPasswordSubmit}
-            className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4"
-          >
-            <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              Wachtwoord instellen voor {resetTarget.username}
-            </h3>
-            <input
-              type="password"
-              required
-              minLength={8}
-              value={resetPasswordValue}
-              onChange={(e) => setResetPasswordValue(e.target.value)}
-              placeholder="Nieuw wachtwoord (min. 8 tekens)"
-              className="w-full min-h-[44px] px-3.5 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-slate-100"
-            />
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setResetTarget(null)}
-                className="min-h-[44px] px-4 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-              >
-                Annuleren
-              </button>
-              <button
-                type="submit"
-                className="min-h-[44px] px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold cursor-pointer"
-              >
-                Opslaan
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
     </div>
   );
 };

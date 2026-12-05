@@ -1,0 +1,266 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Gebruikersprofiel en toegangsrol voor DenkVeld.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Authentication UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 150
+        },
+        "username": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "editor", "viewer"]
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "username", "role", "active", "createdAt", "updatedAt"]
+    },
+    "MindMapProjectMeta": {
+      "title": "MindMapProjectMeta",
+      "description": "Projectregistratie en synchronisatiestatus van een mindmap.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "layout": {
+          "type": "string",
+          "enum": ["radial", "tree", "timeline", "free"]
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "ownerEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 150
+        },
+        "nodeCount": {
+          "type": "integer"
+        },
+        "version": {
+          "type": "integer"
+        },
+        "sharedWithWorkspace": {
+          "type": "boolean"
+        },
+        "lastAction": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "description",
+        "layout",
+        "ownerId",
+        "ownerName",
+        "ownerEmail",
+        "nodeCount",
+        "version",
+        "sharedWithWorkspace",
+        "lastAction",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SharedProjectSnapshot": {
+      "title": "SharedProjectSnapshot",
+      "description": "Gedeelde momentopname van een mindmap tussen apparaten.",
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "layout": {
+          "type": "string",
+          "enum": ["radial", "tree", "timeline", "free"]
+        },
+        "version": {
+          "type": "integer"
+        },
+        "nodes": {
+          "type": "array"
+        },
+        "crossLinks": {
+          "type": "array"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "projectId",
+        "ownerId",
+        "title",
+        "description",
+        "layout",
+        "version",
+        "nodes",
+        "crossLinks",
+        "updatedAt"
+      ]
+    },
+    "AuditLogEntry": {
+      "title": "AuditLogEntry",
+      "description": "Onveranderlijke auditlog van wijzigingen in mindmap-projecten en accounts.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 150
+        },
+        "username": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "projectTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "details": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "deviceInfo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "userEmail",
+        "username",
+        "projectId",
+        "projectTitle",
+        "action",
+        "details",
+        "deviceInfo",
+        "timestamp"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Gebruikersprofielen en rollen (PII-beveiligd: alleen eigenaar of beheerder)."
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/MindMapProjectMeta" },
+      "description": "Metadata van mindmap-projecten voor synchronisatie en beheer."
+    },
+    "/projects/{projectId}/snapshots/{snapshotId}": {
+      "schema": { "$ref": "#/entities/SharedProjectSnapshot" },
+      "description": "Gedeelde momentopnamen onder een ouderproject."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogEntry" },
+      "description": "Append-only wijzigingsgeschiedenis voor de beheermodule."
+    }
+  }
+}
