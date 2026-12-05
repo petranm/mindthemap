@@ -224,14 +224,18 @@ export const AdminModuleView: React.FC<AdminModuleViewProps> = ({ currentUser })
               onSubmit={handleCreateUser}
               className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6"
             >
-              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100 mb-4 flex items-center gap-2">
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100 mb-1 flex items-center gap-2">
                 <UserPlus className="w-4 h-4 text-blue-600" />
                 <span>Nieuwe gebruiker toevoegen</span>
               </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">
+                Alleen beheerders kunnen nieuwe gebruikers aanmaken. De gebruiker ontvangt automatisch een verificatielink per e-mail.
+              </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
                 <input
                   type="text"
                   required
+                  minLength={2}
                   value={newUsername}
                   onChange={(e) => setNewUsername(e.target.value)}
                   placeholder="Gebruikersnaam"

@@ -163,11 +163,9 @@ service cloud.firestore {
           isAdmin() ||
           (
             isOwner(userId)
+            && isBootstrapAdminEmail()
             && incoming().active == true
-            && (
-              (isBootstrapAdminEmail() && incoming().role == 'admin') ||
-              incoming().role == 'editor'
-            )
+            && incoming().role == 'admin'
           )
         );
 

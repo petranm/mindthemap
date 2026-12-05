@@ -132,11 +132,17 @@ async function ensureUserProfile(fbUser: FirebaseUser): Promise<UserProfile> {
 
   const email = (fbUser.email || '').toLowerCase();
   if (!snap.exists()) {
-    const role: UserRole = BOOTSTRAP_ADMIN_EMAILS.has(email) ? 'admin' : 'editor';
+    if (!BOOTSTRAP_ADMIN_EMAILS.has(email)) {
+      await signOut(auth).catch(() => {});
+      throw new Error(
+        'Geen actief account gevonden. Alleen een beheerder kan nieuwe gebruikers aanmaken.'
+      );
+    }
+    const role: UserRole = 'admin';
     const rawName =
       fbUser.displayName?.trim() ||
-      (email === 'petranmeertens.pm@gmail.com' ? 'Petran' : email.split('@')[0] || 'Gebruiker');
-    const username = rawName.length >= 2 ? rawName.slice(0, 80) : 'Gebruiker';
+      (email === 'petranmeertens.pm@gmail.com' ? 'Petran' : email.split('@')[0] || 'Petran');
+    const username = rawName.length >= 2 ? rawName.slice(0, 80) : 'Petran';
     try {
       await setDoc(doc(db, 'users', fbUser.uid), {
         uid: fbUser.uid,
@@ -249,22 +255,6 @@ export async function loginWithEmail(email: string, password: string): Promise<v
   }
 }
 
-export async function registerWithEmail(
-  email: string,
-  password: string,
-  username: string
-): Promise<void> {
-  try {
-    const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
-    if (username.trim()) {
-      await updateProfile(cred.user, { displayName: username.trim().slice(0, 80) });
-    }
-    await sendEmailVerification(cred.user);
-  } catch (err) {
-    throw mapFirebaseAuthError(err);
-  }
-}
-
 export async function resendVerificationEmail(): Promise<void> {
   if (!auth.currentUser) throw new Error('Geen actieve gebruiker.');
   try {
@@ -343,6 +333,10 @@ export async function createAdminUser(payload: {
   password: string;
   role: UserRole;
 }): Promise<UserProfile> {
+  const cleanName = payload.username.trim();
+  if (cleanName.length < 2) {
+    throw new Error('De gebruikersnaam moet minimaal 2 tekens bevatten.');
+  }
   const secondaryAuth = getSecondaryAuth();
   let newUid = '';
   try {
@@ -352,7 +346,7 @@ export async function createAdminUser(payload: {
       payload.password
     );
     newUid = cred.user.uid;
-    await updateProfile(cred.user, { displayName: payload.username.trim().slice(0, 80) });
+    await updateProfile(cred.user, { displayName: cleanName.slice(0, 80) });
     await sendEmailVerification(cred.user);
     await signOut(secondaryAuth);
   } catch (err) {
@@ -364,7 +358,7 @@ export async function createAdminUser(payload: {
     await setDoc(doc(db, 'users', newUid), {
       uid: newUid,
       email: payload.email.trim().toLowerCase(),
-      username: payload.username.trim().slice(0, 80),
+      username: cleanName.slice(0, 80),
       role: payload.role,
       active: true,
       createdAt: serverTimestamp(),

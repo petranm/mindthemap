@@ -4,7 +4,7 @@
  */
 export const DIRTY_DOZEN_CASES = [
   { name: 'Unverified admin email spoof rejected', path: 'users/spoof_uid', op: 'create', expected: 'PERMISSION_DENIED' },
-  { name: 'Self-assigned admin privilege escalation rejected', path: 'users/user_1', op: 'create', expected: 'PERMISSION_DENIED' },
+  { name: 'Self-registration on /users by non-admin rejected', path: 'users/user_1', op: 'create', expected: 'PERMISSION_DENIED' },
   { name: 'Self-role elevation on update rejected', path: 'users/user_1', op: 'update', expected: 'PERMISSION_DENIED' },
   { name: 'Shadow ghost field on user create rejected', path: 'users/user_1', op: 'create', expected: 'PERMISSION_DENIED' },
   { name: 'PII blanket read on /users rejected for non-admin', path: 'users/user_2', op: 'get', expected: 'PERMISSION_DENIED' },

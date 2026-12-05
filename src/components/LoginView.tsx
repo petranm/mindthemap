@@ -7,7 +7,6 @@ import {
   HardDrive,
   Tablet,
   Monitor,
-  User,
   RefreshCw,
   LogOut,
 } from 'lucide-react';
@@ -15,7 +14,6 @@ import {
   loginWithEmail,
   logoutSession,
   refreshVerificationStatus,
-  registerWithEmail,
   requestPasswordReset,
   resendVerificationEmail,
 } from '../lib/api';
@@ -31,9 +29,8 @@ export const LoginView: React.FC<LoginViewProps> = ({
   pendingEmail = null,
   authError = null,
 }) => {
-  const [mode, setMode] = useState<'login' | 'register' | 'reset'>('login');
+  const [mode, setMode] = useState<'login' | 'reset'>('login');
   const [email, setEmail] = useState('');
-  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(authError);
   const [info, setInfo] = useState<string | null>(null);
@@ -74,14 +71,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
     try {
       if (mode === 'login') {
         await loginWithEmail(email, password);
-      } else if (mode === 'register') {
-        if (password.length < 8) {
-          throw new Error('Het wachtwoord moet minimaal 8 tekens bevatten.');
-        }
-        await registerWithEmail(email, password, username);
-        setInfo(
-          'Account aangemaakt. Controleer uw inbox voor de verificatielink om het account te activeren.'
-        );
       } else {
         await requestPasswordReset(email);
         setInfo(
@@ -248,79 +237,16 @@ export const LoginView: React.FC<LoginViewProps> = ({
             </div>
           ) : (
             <div className="max-w-md w-full mx-auto">
-              <div className="flex items-center gap-1 p-1 mb-6 bg-slate-100 dark:bg-slate-800 rounded-xl">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode('login');
-                    setError(null);
-                    setInfo(null);
-                  }}
-                  className={`flex-1 min-h-[40px] rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
-                    mode === 'login'
-                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  Inloggen
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode('register');
-                    setError(null);
-                    setInfo(null);
-                  }}
-                  className={`flex-1 min-h-[40px] rounded-lg text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
-                    mode === 'register'
-                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  Account aanmaken
-                </button>
-              </div>
-
               <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
-                {mode === 'login'
-                  ? 'Aanmelden met e-mailadres'
-                  : mode === 'register'
-                    ? 'Nieuw e-mailaccount registreren'
-                    : 'Wachtwoord opnieuw instellen'}
+                {mode === 'login' ? 'Aanmelden met e-mailadres' : 'Wachtwoord opnieuw instellen'}
               </h2>
               <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
                 {mode === 'login'
-                  ? 'Log in met uw e-mailadres en wachtwoord.'
-                  : mode === 'register'
-                    ? 'Maak uw account eenmalig aan met uw e-mailadres (voor Petran: petranmeertens.pm@gmail.com).'
-                    : 'Vul uw e-mailadres in om een herstellink te ontvangen.'}
+                  ? 'Log in met het e-mailadres en wachtwoord dat door de beheerder is aangemaakt.'
+                  : 'Vul uw e-mailadres in om een herstellink te ontvangen.'}
               </p>
 
               <form onSubmit={handleSubmit} className="mt-6 space-y-4">
-                {mode === 'register' && (
-                  <div>
-                    <label
-                      htmlFor="register-username"
-                      className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      Gebruikersnaam
-                    </label>
-                    <div className="relative">
-                      <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <input
-                        id="register-username"
-                        type="text"
-                        required
-                        minLength={2}
-                        value={username}
-                        onChange={(e) => setUsername(e.target.value)}
-                        placeholder="Petran"
-                        className="w-full min-h-[46px] pl-10 pr-4 py-2.5 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                      />
-                    </div>
-                  </div>
-                )}
-
                 <div>
                   <label
                     htmlFor="login-email"
@@ -337,13 +263,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
                       required
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder="petranmeertens.pm@gmail.com"
+                      placeholder="naam@voorbeeld.nl"
                       className="w-full min-h-[46px] pl-10 pr-4 py-2.5 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
                     />
                   </div>
                 </div>
 
-                {mode !== 'reset' && (
+                {mode === 'login' && (
                   <div>
                     <div className="flex items-center justify-between mb-1.5">
                       <label
@@ -352,26 +278,24 @@ export const LoginView: React.FC<LoginViewProps> = ({
                       >
                         Wachtwoord
                       </label>
-                      {mode === 'login' && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMode('reset');
-                            setError(null);
-                            setInfo(null);
-                          }}
-                          className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
-                        >
-                          Wachtwoord vergeten?
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMode('reset');
+                          setError(null);
+                          setInfo(null);
+                        }}
+                        className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                      >
+                        Wachtwoord vergeten?
+                      </button>
                     </div>
                     <div className="relative">
                       <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <input
                         id="login-password"
                         type="password"
-                        autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                        autoComplete="current-password"
                         required
                         minLength={6}
                         value={password}
@@ -422,9 +346,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                       ? 'Bezig…'
                       : mode === 'login'
                         ? 'Inloggen'
-                        : mode === 'register'
-                          ? 'Account aanmaken'
-                          : 'Herstellink versturen'}
+                        : 'Herstellink versturen'}
                   </span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
@@ -442,6 +364,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     Terug naar inloggen
                   </button>
                 )}
+
+                <p className="pt-3 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
+                  Zelf registreren is uitgeschakeld. Nieuwe accounts worden uitsluitend aangemaakt door de beheerder.
+                </p>
               </form>
             </div>
           )}
