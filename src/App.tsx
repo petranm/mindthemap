@@ -21,6 +21,7 @@ import type {
   UserProfile,
 } from './types';
 import {
+  deleteProjectFromRegistry,
   fetchSharedProjectSnapshot,
   fetchSharedProjects,
   logoutSession,
@@ -80,6 +81,10 @@ export default function App() {
   const [accountModalOpen, setAccountModalOpen] = useState<boolean>(false);
   const [exportModalOpen, setExportModalOpen] = useState<boolean>(false);
   const [editingTitle, setEditingTitle] = useState<boolean>(false);
+  const [projectPendingDelete, setProjectPendingDelete] = useState<{
+    id: string;
+    title: string;
+  } | null>(null);
 
   // Undo / Redo history per active project session
   const [undoStack, setUndoStack] = useState<MindMapProject[]>([]);
@@ -218,11 +223,13 @@ export default function App() {
       syncTimerRef.current = window.setTimeout(() => {
         const meta = pendingActionRef.current;
         if (meta) {
-          syncProjectToRegistry(updated, meta.action, meta.details).catch(() => {});
+          syncProjectToRegistry(updated, meta.action, meta.details)
+            .then(() => refreshSharedList())
+            .catch(() => {});
         }
       }, 900);
     },
-    [activeProject, isViewer]
+    [activeProject, isViewer, refreshSharedList]
   );
 
   const handleUndo = () => {
@@ -288,22 +295,34 @@ export default function App() {
     syncProjectToRegistry(newProj, 'Project aangemaakt', `Nieuwe mindmap "${newProj.title}" aangemaakt.`).catch(() => {});
   };
 
-  const handleDeleteProject = async (projectId: string) => {
+  const handleDeleteProject = async (projectId: string, fallbackTitle?: string) => {
     if (isViewer) return;
     const target = projects.find((p) => p.id === projectId);
-    if (!target) return;
+    const title = target?.title || fallbackTitle || 'Mindmap';
 
-    await createLocalBackupSnapshot(target, 'pre-restore', backupSettings.maxSnapshots);
-    await deleteLocalProject(projectId);
-    const remaining = projects.filter((p) => p.id !== projectId);
-    setProjects(remaining);
-    if (activeProjectId === projectId) {
-      setActiveProjectId(remaining[0]?.id || null);
-      setSelectedNodeId(remaining[0]?.nodes[0]?.id || null);
+    if (target) {
+      await createLocalBackupSnapshot(target, 'pre-restore', backupSettings.maxSnapshots);
+      await deleteLocalProject(projectId);
+      const remaining = projects.filter((p) => p.id !== projectId);
+      setProjects(remaining);
+      if (activeProjectId === projectId) {
+        setActiveProjectId(remaining[0]?.id || null);
+        setSelectedNodeId(remaining[0]?.nodes[0]?.id || null);
+      }
+      const refreshed = await loadLocalBackups();
+      setBackups(refreshed);
     }
-    const refreshed = await loadLocalBackups();
-    setBackups(refreshed);
-    recordAuditEvent(projectId, target.title, 'Project verwijderd', `Lokaal project "${target.title}" verwijderd (momentopname bewaard).`).catch(() => {});
+
+    await deleteProjectFromRegistry(projectId).catch(() => {});
+    setSharedProjects((prev) => prev.filter((sp) => sp.id !== projectId));
+    setProjectPendingDelete(null);
+
+    recordAuditEvent(
+      projectId,
+      title,
+      'Project verwijderd',
+      `Mindmap "${title}" verwijderd (lokale momentopname bewaard).`
+    ).catch(() => {});
   };
 
   const handleAddChildNode = (parentId: string) => {
@@ -832,6 +851,11 @@ export default function App() {
               {activeProject && !isViewer && (
                 <button
                   type="button"
+                  title={
+                    activeProject.sharedWithWorkspace
+                      ? 'Gedeeld met uw werkruimte en andere apparaten; klik om weer alleen lokaal te bewaren.'
+                      : 'Alleen op dit apparaat opgeslagen; klik om te delen met andere apparaten of gebruikers.'
+                  }
                   onClick={() =>
                     commitProjectChange(
                       (p) => ({ ...p, sharedWithWorkspace: !p.sharedWithWorkspace }),
@@ -927,14 +951,17 @@ export default function App() {
                             {proj.nodes.length} knooppunten · v{proj.version}
                           </div>
                         </button>
-                        {!isViewer && projects.length > 1 && (
+                        {!isViewer && (
                           <button
                             type="button"
-                            onClick={() => handleDeleteProject(proj.id)}
-                            title="Project verwijderen"
-                            className="min-h-[36px] min-w-[36px] opacity-60 group-hover:opacity-100 text-slate-400 hover:text-red-600 flex items-center justify-center rounded-lg cursor-pointer"
+                            onClick={() =>
+                              setProjectPendingDelete({ id: proj.id, title: proj.title })
+                            }
+                            aria-label={`Mindmap ${proj.title} verwijderen`}
+                            title="Mindmap verwijderen"
+                            className="min-h-[40px] min-w-[40px] opacity-80 sm:opacity-60 group-hover:opacity-100 text-slate-400 hover:text-red-600 flex items-center justify-center rounded-lg cursor-pointer"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <Trash2 className="w-4 h-4" />
                           </button>
                         )}
                       </div>
@@ -947,22 +974,43 @@ export default function App() {
                         Gedeeld in werkruimte
                       </div>
                       <div className="space-y-1">
-                        {sharedProjects.map((sp) => (
-                          <button
-                            key={sp.id}
-                            type="button"
-                            onClick={() => handleOpenSharedProject(sp)}
-                            className="w-full px-3 py-2.5 rounded-xl text-left hover:bg-slate-100 dark:hover:bg-slate-800/60 transition-colors cursor-pointer"
-                          >
-                            <div className="flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-slate-200">
-                              <FolderOpen className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                              <span className="truncate">{sp.title}</span>
+                        {sharedProjects.map((sp) => {
+                          const canDeleteShared =
+                            !isViewer && (sp.ownerId === user.id || user.role === 'admin');
+                          return (
+                            <div
+                              key={sp.id}
+                              className="group flex items-center justify-between gap-1 px-2 py-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800/60 transition-colors"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => handleOpenSharedProject(sp)}
+                                className="flex-1 min-w-0 px-1 py-1 text-left cursor-pointer"
+                              >
+                                <div className="flex items-center gap-2 text-sm font-medium text-slate-800 dark:text-slate-200">
+                                  <FolderOpen className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                  <span className="truncate">{sp.title}</span>
+                                </div>
+                                <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                                  {sp.ownerName} · v{sp.version}
+                                </div>
+                              </button>
+                              {canDeleteShared && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setProjectPendingDelete({ id: sp.id, title: sp.title })
+                                  }
+                                  aria-label={`Gedeelde mindmap ${sp.title} verwijderen`}
+                                  title="Gedeelde mindmap verwijderen"
+                                  className="min-h-[40px] min-w-[40px] opacity-80 sm:opacity-60 group-hover:opacity-100 text-slate-400 hover:text-red-600 flex items-center justify-center rounded-lg cursor-pointer"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              )}
                             </div>
-                            <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                              {sp.ownerName} · v{sp.version}
-                            </div>
-                          </button>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   )}
@@ -1051,6 +1099,42 @@ export default function App() {
           }}
           onClose={() => setExportModalOpen(false)}
         />
+      )}
+      {projectPendingDelete && (
+        <div
+          onClick={() => setProjectPendingDelete(null)}
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4"
+          >
+            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+              Mindmap verwijderen?
+            </h2>
+            <p className="text-sm text-slate-600 dark:text-slate-400">
+              Weet u zeker dat u <span className="font-semibold text-slate-900 dark:text-slate-100">“{projectPendingDelete.title}”</span> wilt verwijderen van dit apparaat en uit de gedeelde werkruimte? Er wordt automatisch een lokale herstelmomentopname bewaard bij Back-ups.
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setProjectPendingDelete(null)}
+                className="min-h-[44px] px-4 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-sm font-medium cursor-pointer"
+              >
+                Annuleren
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  handleDeleteProject(projectPendingDelete.id, projectPendingDelete.title)
+                }
+                className="min-h-[44px] px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-semibold cursor-pointer"
+              >
+                Verwijderen
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

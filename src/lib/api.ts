@@ -511,32 +511,25 @@ export async function fetchSharedProjects(): Promise<ProjectRegistrySummary[]> {
   if (!uid) return [];
   const path = 'projects';
   try {
-    const [sharedSnap, ownSnap] = await Promise.all([
-      getDocs(
-        query(collection(db, 'projects'), where('sharedWithWorkspace', '==', true), limit(50))
-      ),
-      getDocs(query(collection(db, 'projects'), where('ownerId', '==', uid), limit(50))),
-    ]);
+    const sharedSnap = await getDocs(
+      query(collection(db, 'projects'), where('sharedWithWorkspace', '==', true), limit(50))
+    );
 
-    const merged = new Map<string, ProjectRegistrySummary>();
-    for (const snap of [sharedSnap, ownSnap]) {
-      for (const d of snap.docs) {
-        const data = d.data();
-        merged.set(d.id, {
-          id: d.id,
-          title: String(data.title || 'Naamloos'),
-          ownerId: String(data.ownerId || ''),
-          ownerName: String(data.ownerName || ''),
-          ownerEmail: String(data.ownerEmail || ''),
-          nodeCount: Number(data.nodeCount || 1),
-          version: Number(data.version || 1),
-          sharedWithWorkspace: Boolean(data.sharedWithWorkspace),
-          updatedAt: toIsoString(data.updatedAt),
-          lastAction: String(data.lastAction || ''),
-        });
-      }
-    }
-    return Array.from(merged.values());
+    return sharedSnap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        title: String(data.title || 'Naamloos'),
+        ownerId: String(data.ownerId || ''),
+        ownerName: String(data.ownerName || ''),
+        ownerEmail: String(data.ownerEmail || ''),
+        nodeCount: Number(data.nodeCount || 1),
+        version: Number(data.version || 1),
+        sharedWithWorkspace: Boolean(data.sharedWithWorkspace),
+        updatedAt: toIsoString(data.updatedAt),
+        lastAction: String(data.lastAction || ''),
+      };
+    });
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
   }
@@ -644,6 +637,8 @@ export async function syncProjectToRegistry(
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, snapPath);
     }
+  } else if (!project.sharedWithWorkspace) {
+    await deleteDoc(doc(db, 'projects', safeProjectId, 'snapshots', 'latest')).catch(() => {});
   }
 
   await recordAuditEvent(
@@ -652,6 +647,28 @@ export async function syncProjectToRegistry(
     action,
     details || `${action} (${project.nodes.length} knooppunten, v${project.version}).`
   );
+}
+
+export async function deleteProjectFromRegistry(projectId: string): Promise<void> {
+  const fbUser = auth.currentUser;
+  if (!fbUser || !fbUser.emailVerified) return;
+  const safeProjectId = sanitizeDocId(projectId);
+  const projRef = doc(db, 'projects', safeProjectId);
+
+  let snap;
+  try {
+    snap = await getDoc(projRef);
+  } catch {
+    return;
+  }
+  if (!snap.exists()) return;
+
+  await deleteDoc(doc(db, 'projects', safeProjectId, 'snapshots', 'latest')).catch(() => {});
+  try {
+    await deleteDoc(projRef);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `projects/${safeProjectId}`);
+  }
 }
 
 export async function recordAuditEvent(
