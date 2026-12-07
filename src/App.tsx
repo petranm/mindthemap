@@ -100,9 +100,11 @@ export default function App() {
   }, [darkMode]);
 
   useEffect(() => {
+    if (window.innerWidth < 1180) {
+      setInspectorOpen(false);
+    }
     if (window.innerWidth < 1024) {
       setSidebarOpen(false);
-      setInspectorOpen(false);
     }
   }, []);
 
@@ -367,7 +369,9 @@ export default function App() {
       `Subtak toegevoegd onder "${parent.text}".`
     );
     setSelectedNodeId(newId);
-    setInspectorOpen(true);
+    if (window.innerWidth >= 1280) {
+      setInspectorOpen(true);
+    }
   };
 
   const handleAddSiblingNode = (nodeId: string) => {
@@ -585,7 +589,7 @@ export default function App() {
   const selectedNode = activeProject?.nodes.find((n) => n.id === selectedNodeId) || null;
 
   return (
-    <div className="h-screen w-screen flex flex-col overflow-hidden bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+    <div className="h-[100dvh] w-full flex flex-col overflow-hidden bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       {/* Top Bar Contract: 3 zones separated by gap-8 */}
       <header className="h-16 px-4 sm:px-6 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-8 shrink-0 z-30">
         {/* Zone 1: Brand Wordmark */}
@@ -917,7 +921,9 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setSidebarOpen(false)}
-                      className="lg:hidden min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      aria-label="Projectenlijst inklappen"
+                      title="Projectenlijst inklappen"
+                      className="min-h-[40px] min-w-[40px] rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                     >
                       <X className="w-4 h-4" />
                     </button>
@@ -1028,7 +1034,7 @@ export default function App() {
                 canRedo={redoStack.length > 0}
                 onSelectNode={(id) => {
                   setSelectedNodeId(id);
-                  if (id && window.innerWidth >= 1024) setInspectorOpen(true);
+                  if (id && window.innerWidth >= 1280) setInspectorOpen(true);
                 }}
                 onUpdateNodeText={(nodeId, text) => handleUpdateNode(nodeId, { text })}
                 onMoveNode={handleMoveNode}

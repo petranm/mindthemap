@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus,
   GitBranch,
@@ -12,11 +12,16 @@ import {
   Link2,
   ChevronRight,
   ChevronDown,
+  ChevronUp,
   Paperclip,
   ExternalLink,
   LayoutGrid,
+  GripVertical,
+  RotateCcw,
+  X,
+  SlidersHorizontal,
 } from 'lucide-react';
-import type { MindMapLayout, MindMapProject, MindNode } from '../types';
+import type { MindMapLayout, MindMapProject } from '../types';
 import { getNodesBounds, getVisibleNodes } from '../lib/mindmapLayout';
 
 interface MindMapCanvasProps {
@@ -38,12 +43,51 @@ interface MindMapCanvasProps {
   onRedo: () => void;
 }
 
+type MenuId = 'layout' | 'search' | 'actions' | 'zoom';
+
+interface MenuPrefs {
+  collapsed: boolean;
+  customPos: { x: number; y: number } | null;
+}
+
+type AllMenuPrefs = Record<MenuId, MenuPrefs>;
+
+const MENU_STORAGE_KEY = 'denkveld_canvas_menus_v1';
+
+const DEFAULT_MENU_PREFS: AllMenuPrefs = {
+  layout: { collapsed: false, customPos: null },
+  search: { collapsed: false, customPos: null },
+  actions: { collapsed: false, customPos: null },
+  zoom: { collapsed: false, customPos: null },
+};
+
+function loadMenuPrefs(): AllMenuPrefs {
+  try {
+    const raw = localStorage.getItem(MENU_STORAGE_KEY);
+    if (!raw) return DEFAULT_MENU_PREFS;
+    const parsed = JSON.parse(raw) as Partial<AllMenuPrefs>;
+    return {
+      layout: { ...DEFAULT_MENU_PREFS.layout, ...parsed.layout },
+      search: { ...DEFAULT_MENU_PREFS.search, ...parsed.search },
+      actions: { ...DEFAULT_MENU_PREFS.actions, ...parsed.actions },
+      zoom: { ...DEFAULT_MENU_PREFS.zoom, ...parsed.zoom },
+    };
+  } catch {
+    return DEFAULT_MENU_PREFS;
+  }
+}
+
 const LAYOUT_OPTIONS: Array<{ id: MindMapLayout; label: string }> = [
   { id: 'radial', label: 'Radiaal' },
   { id: 'tree', label: 'Boom' },
   { id: 'timeline', label: 'Tijdlijn' },
   { id: 'free', label: 'Vrij' },
 ];
+
+function clamp(value: number, min: number, max: number): number {
+  if (max <= min) return min;
+  return Math.min(max, Math.max(min, value));
+}
 
 export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   project,
@@ -64,6 +108,30 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   onRedo,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const menuRefs = useRef<Record<MenuId, HTMLDivElement | null>>({
+    layout: null,
+    search: null,
+    actions: null,
+    zoom: null,
+  });
+
+  const [canvasSize, setCanvasSize] = useState({ width: 960, height: 640 });
+  const [menuSizes, setMenuSizes] = useState<Record<MenuId, { width: number; height: number }>>({
+    layout: { width: 290, height: 48 },
+    search: { width: 220, height: 48 },
+    actions: { width: 340, height: 54 },
+    zoom: { width: 230, height: 54 },
+  });
+  const [menuPrefs, setMenuPrefs] = useState<AllMenuPrefs>(() => loadMenuPrefs());
+  const [draggingMenuId, setDraggingMenuId] = useState<MenuId | null>(null);
+  const menuDragRef = useRef<{
+    menuId: MenuId | null;
+    startClientX: number;
+    startClientY: number;
+    startX: number;
+    startY: number;
+  }>({ menuId: null, startClientX: 0, startClientY: 0, startX: 0, startY: 0 });
+
   const [viewport, setViewport] = useState({ x: 0, y: 0, zoom: 1 });
   const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState('');
@@ -101,6 +169,160 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     initialPinchCenterY: 0,
   });
 
+  // Persist floating menu layout preferences
+  useEffect(() => {
+    try {
+      localStorage.setItem(MENU_STORAGE_KEY, JSON.stringify(menuPrefs));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [menuPrefs]);
+
+  // Track canvas dimensions so floating menus always stay cleanly inside the visible area
+  useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setCanvasSize({ width: rect.width, height: rect.height });
+      }
+    };
+    updateSize();
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Measure floating menu boxes whenever collapsed state or layout changes
+  useLayoutEffect(() => {
+    const ids: MenuId[] = ['layout', 'search', 'actions', 'zoom'];
+    setMenuSizes((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const id of ids) {
+        const node = menuRefs.current[id];
+        if (!node) continue;
+        const w = node.offsetWidth;
+        const h = node.offsetHeight;
+        if (w > 0 && h > 0 && (prev[id].width !== w || prev[id].height !== h)) {
+          next[id] = { width: w, height: h };
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [menuPrefs, searchQuery, readOnly, canvasSize]);
+
+  // Compute safe non-overlapping default positions and clamp any custom positions inside viewport
+  const computedPositions = useMemo(() => {
+    const margin = 12;
+    const gap = 10;
+    const w = canvasSize.width;
+    const h = canvasSize.height;
+
+    const lSize = menuSizes.layout;
+    const sSize = menuSizes.search;
+    const aSize = menuSizes.actions;
+    const zSize = menuSizes.zoom;
+
+    const topCanSitSideBySide = lSize.width + sSize.width + margin * 2 + gap <= w;
+    const bottomCanSitSideBySide = aSize.width + zSize.width + margin * 2 + gap <= w;
+
+    const defaults: Record<MenuId, { x: number; y: number }> = {
+      layout: { x: margin, y: margin },
+      search: topCanSitSideBySide
+        ? { x: w - sSize.width - margin, y: margin }
+        : { x: w - sSize.width - margin, y: margin + lSize.height + gap },
+      actions: { x: margin, y: h - aSize.height - margin },
+      zoom: bottomCanSitSideBySide
+        ? { x: w - zSize.width - margin, y: h - zSize.height - margin }
+        : { x: w - zSize.width - margin, y: h - aSize.height - zSize.height - margin - gap },
+    };
+
+    const resolve = (id: MenuId, size: { width: number; height: number }) => {
+      const custom = menuPrefs[id].customPos;
+      const raw = custom || defaults[id];
+      return {
+        x: clamp(raw.x, 8, Math.max(8, w - size.width - 8)),
+        y: clamp(raw.y, 8, Math.max(8, h - size.height - 8)),
+      };
+    };
+
+    return {
+      layout: resolve('layout', lSize),
+      search: resolve('search', sSize),
+      actions: resolve('actions', aSize),
+      zoom: resolve('zoom', zSize),
+    };
+  }, [canvasSize, menuSizes, menuPrefs]);
+
+  const hasCustomizedMenus = useMemo(
+    () =>
+      (['layout', 'search', 'actions', 'zoom'] as MenuId[]).some(
+        (id) => menuPrefs[id].customPos !== null || menuPrefs[id].collapsed
+      ),
+    [menuPrefs]
+  );
+
+  const toggleMenuCollapsed = (id: MenuId) => {
+    setMenuPrefs((prev) => ({
+      ...prev,
+      [id]: { ...prev[id], collapsed: !prev[id].collapsed },
+    }));
+  };
+
+  const resetAllMenus = () => {
+    setMenuPrefs(DEFAULT_MENU_PREFS);
+  };
+
+  const handleMenuGripPointerDown = (menuId: MenuId, e: React.PointerEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const pos = computedPositions[menuId];
+    menuDragRef.current = {
+      menuId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startX: pos.x,
+      startY: pos.y,
+    };
+    setDraggingMenuId(menuId);
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
+
+  const handleMenuGripPointerMove = (menuId: MenuId, e: React.PointerEvent) => {
+    if (menuDragRef.current.menuId !== menuId) return;
+    e.stopPropagation();
+    const dx = e.clientX - menuDragRef.current.startClientX;
+    const dy = e.clientY - menuDragRef.current.startClientY;
+    const size = menuSizes[menuId];
+    const nextX = clamp(
+      Math.round(menuDragRef.current.startX + dx),
+      8,
+      Math.max(8, canvasSize.width - size.width - 8)
+    );
+    const nextY = clamp(
+      Math.round(menuDragRef.current.startY + dy),
+      8,
+      Math.max(8, canvasSize.height - size.height - 8)
+    );
+    setMenuPrefs((prev) => ({
+      ...prev,
+      [menuId]: {
+        ...prev[menuId],
+        customPos: { x: nextX, y: nextY },
+      },
+    }));
+  };
+
+  const handleMenuGripPointerUp = (menuId: MenuId, e: React.PointerEvent) => {
+    if (menuDragRef.current.menuId !== menuId) return;
+    e.stopPropagation();
+    menuDragRef.current.menuId = null;
+    setDraggingMenuId(null);
+  };
+
   const visibleNodes = useMemo(() => getVisibleNodes(project.nodes), [project.nodes]);
   const visibleMap = useMemo(() => new Map(visibleNodes.map((n) => [n.id, n])), [visibleNodes]);
 
@@ -129,15 +351,16 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
     );
   }, [searchQuery, visibleNodes]);
 
-  const fitToScreen = () => {
+  const fitToScreen = useCallback(() => {
     const el = containerRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
     const bounds = getNodesBounds(visibleNodes);
-    const pad = 80;
-    const scaleX = rect.width / (bounds.width + pad);
-    const scaleY = rect.height / (bounds.height + pad);
-    const nextZoom = Math.min(1.2, Math.max(0.35, Math.min(scaleX, scaleY)));
+    const padX = 96;
+    const padY = 148;
+    const scaleX = rect.width / (bounds.width + padX);
+    const scaleY = rect.height / (bounds.height + padY);
+    const nextZoom = Math.min(1.15, Math.max(0.35, Math.min(scaleX, scaleY)));
     const centerX = (bounds.minX + bounds.maxX) / 2;
     const centerY = (bounds.minY + bounds.maxY) / 2;
     setViewport({
@@ -145,7 +368,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       x: rect.width / 2 - centerX * nextZoom,
       y: rect.height / 2 - centerY * nextZoom,
     });
-  };
+  }, [visibleNodes]);
 
   useEffect(() => {
     fitToScreen();
@@ -214,6 +437,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   ]);
 
   const handleWheel = (e: React.WheelEvent) => {
+    if ((e.target as HTMLElement).closest('[data-canvas-ui]')) return;
     e.preventDefault();
     const el = containerRef.current;
     if (!el) return;
@@ -392,6 +616,7 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
   };
 
   const selectedNode = selectedNodeId ? visibleMap.get(selectedNodeId) || null : null;
+  const activeLayoutLabel = LAYOUT_OPTIONS.find((o) => o.id === project.layout)?.label || 'Vrij';
 
   return (
     <div
@@ -404,67 +629,6 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
       style={{ touchAction: 'none' }}
       className="relative flex-1 w-full h-full overflow-hidden bg-slate-50 dark:bg-slate-950 canvas-dot-grid select-none"
     >
-      {/* Top Floating Canvas Bar: Layout & Search */}
-      <div
-        data-canvas-ui
-        className="absolute top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none"
-      >
-        <div className="pointer-events-auto flex items-center gap-1 p-1 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-slate-800 rounded-xl">
-          <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
-            <LayoutGrid className="w-3.5 h-3.5" />
-            Indeling
-          </span>
-          {LAYOUT_OPTIONS.map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              disabled={readOnly}
-              onClick={() => onChangeLayout(opt.id)}
-              className={`min-h-[38px] px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                project.layout === opt.id
-                  ? 'bg-blue-600 text-white'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="pointer-events-auto flex items-center gap-2 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-1">
-          <Search className="w-4 h-4 text-slate-400 shrink-0" />
-          <input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Zoek knooppunt of link…"
-            className="w-36 sm:w-52 min-h-[36px] bg-transparent text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
-          />
-          {searchQuery && (
-            <span className="text-xs font-mono tabular-nums text-blue-600 dark:text-blue-400">
-              {matchingNodeIds.size}
-            </span>
-          )}
-        </div>
-      </div>
-
-      {/* Link Creation Banner */}
-      {linkSourceId && (
-        <div
-          data-canvas-ui
-          className="absolute top-16 left-1/2 -translate-x-1/2 z-30 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs sm:text-sm font-medium flex items-center gap-3 shadow-lg"
-        >
-          <span>Tik op een tweede knooppunt om een dwarsverbinding te maken</span>
-          <button
-            type="button"
-            onClick={() => setLinkSourceId(null)}
-            className="px-2.5 py-1 rounded-lg bg-slate-700 hover:bg-slate-600 text-xs cursor-pointer"
-          >
-            Annuleren
-          </button>
-        </div>
-      )}
-
       {/* Transformed World Layer */}
       <div
         style={{
@@ -652,117 +816,393 @@ export const MindMapCanvas: React.FC<MindMapCanvasProps> = ({
         })}
       </div>
 
-      {/* Bottom Touch & Desktop Quick-Action Toolbar (44px+ touch targets for iPad Pro) */}
+      {/* Link Creation Banner */}
+      {linkSourceId && (
+        <div
+          data-canvas-ui
+          className="absolute top-16 left-1/2 -translate-x-1/2 z-30 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs sm:text-sm font-medium flex items-center gap-3 shadow-lg"
+        >
+          <span>Tik op een tweede knooppunt om een dwarsverbinding te maken</span>
+          <button
+            type="button"
+            onClick={() => setLinkSourceId(null)}
+            className="px-2.5 py-1 rounded-lg bg-slate-700 hover:bg-slate-600 text-xs cursor-pointer"
+          >
+            Annuleren
+          </button>
+        </div>
+      )}
+
+      {/* Floating Menu 1: Indeling (Movable + Collapsible) */}
       <div
+        ref={(el) => {
+          menuRefs.current.layout = el;
+        }}
         data-canvas-ui
-        className="absolute bottom-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none"
+        style={{
+          left: computedPositions.layout.x,
+          top: computedPositions.layout.y,
+        }}
+        className={`absolute z-20 flex items-center gap-1 p-1 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm max-w-[calc(100%-16px)] ${
+          draggingMenuId === 'layout' ? 'ring-2 ring-blue-500/40 shadow-md z-30' : ''
+        }`}
       >
-        {/* Node Actions */}
-        <div className="pointer-events-auto flex flex-wrap items-center gap-1 p-1.5 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm">
-          {!readOnly && (
-            <>
+        <button
+          type="button"
+          title="Versleep menu Indeling"
+          aria-label="Versleep menu Indeling"
+          onPointerDown={(e) => handleMenuGripPointerDown('layout', e)}
+          onPointerMove={(e) => handleMenuGripPointerMove('layout', e)}
+          onPointerUp={(e) => handleMenuGripPointerUp('layout', e)}
+          onPointerCancel={(e) => handleMenuGripPointerUp('layout', e)}
+          style={{ touchAction: 'none' }}
+          className="min-h-[38px] min-w-[28px] px-1 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 flex items-center justify-center cursor-grab active:cursor-grabbing shrink-0"
+        >
+          <GripVertical className="w-4 h-4" />
+        </button>
+
+        {menuPrefs.layout.collapsed ? (
+          <button
+            type="button"
+            onClick={() => toggleMenuCollapsed('layout')}
+            className="min-h-[38px] px-2.5 rounded-xl text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+          >
+            <LayoutGrid className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+            <span>Indeling: {activeLayoutLabel}</span>
+            <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+          </button>
+        ) : (
+          <>
+            <span className="hidden xl:inline-flex items-center gap-1.5 px-2 text-xs font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
+              <LayoutGrid className="w-3.5 h-3.5" />
+              Indeling
+            </span>
+            <div className="flex items-center gap-0.5 overflow-x-auto">
+              {LAYOUT_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  disabled={readOnly}
+                  onClick={() => onChangeLayout(opt.id)}
+                  className={`min-h-[38px] px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    project.layout === opt.id
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => toggleMenuCollapsed('layout')}
+              title="Menu inklappen"
+              aria-label="Menu Indeling inklappen"
+              className="min-h-[38px] min-w-[34px] rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer shrink-0"
+            >
+              <ChevronUp className="w-4 h-4" />
+            </button>
+          </>
+        )}
+      </div>
+
+      {/* Floating Menu 2: Zoeken (Movable + Collapsible) */}
+      <div
+        ref={(el) => {
+          menuRefs.current.search = el;
+        }}
+        data-canvas-ui
+        style={{
+          left: computedPositions.search.x,
+          top: computedPositions.search.y,
+        }}
+        className={`absolute z-20 flex items-center gap-1 p-1 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm max-w-[calc(100%-16px)] ${
+          draggingMenuId === 'search' ? 'ring-2 ring-blue-500/40 shadow-md z-30' : ''
+        }`}
+      >
+        <button
+          type="button"
+          title="Versleep menu Zoeken"
+          aria-label="Versleep menu Zoeken"
+          onPointerDown={(e) => handleMenuGripPointerDown('search', e)}
+          onPointerMove={(e) => handleMenuGripPointerMove('search', e)}
+          onPointerUp={(e) => handleMenuGripPointerUp('search', e)}
+          onPointerCancel={(e) => handleMenuGripPointerUp('search', e)}
+          style={{ touchAction: 'none' }}
+          className="min-h-[38px] min-w-[28px] px-1 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 flex items-center justify-center cursor-grab active:cursor-grabbing shrink-0"
+        >
+          <GripVertical className="w-4 h-4" />
+        </button>
+
+        {menuPrefs.search.collapsed ? (
+          <button
+            type="button"
+            onClick={() => toggleMenuCollapsed('search')}
+            className="min-h-[38px] px-2.5 rounded-xl text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+          >
+            <Search className="w-3.5 h-3.5 text-slate-500" />
+            <span>{searchQuery ? `Zoeken (${matchingNodeIds.size})` : 'Zoeken'}</span>
+            <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+          </button>
+        ) : (
+          <>
+            <div className="flex items-center gap-1.5 pl-1.5 pr-1">
+              <Search className="w-4 h-4 text-slate-400 shrink-0" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Zoek knooppunt…"
+                className="w-32 sm:w-44 min-h-[38px] bg-transparent text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none"
+              />
+              {searchQuery && (
+                <>
+                  <span className="text-xs font-mono tabular-nums text-blue-600 dark:text-blue-400">
+                    {matchingNodeIds.size}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Zoekopdracht wissen"
+                    className="min-h-[30px] min-w-[30px] rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => toggleMenuCollapsed('search')}
+              title="Menu inklappen"
+              aria-label="Menu Zoeken inklappen"
+              className="min-h-[38px] min-w-[34px] rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer shrink-0"
+            >
+              <ChevronUp className="w-4 h-4" />
+            </button>
+          </>
+        )}
+      </div>
+
+      {/* Floating Menu 3: Knooppunt-acties (Movable + Collapsible) */}
+      <div
+        ref={(el) => {
+          menuRefs.current.actions = el;
+        }}
+        data-canvas-ui
+        style={{
+          left: computedPositions.actions.x,
+          top: computedPositions.actions.y,
+        }}
+        className={`absolute z-20 flex items-center gap-1 p-1.5 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm max-w-[calc(100%-16px)] ${
+          draggingMenuId === 'actions' ? 'ring-2 ring-blue-500/40 shadow-md z-30' : ''
+        }`}
+      >
+        <button
+          type="button"
+          title="Versleep actiemenu"
+          aria-label="Versleep actiemenu"
+          onPointerDown={(e) => handleMenuGripPointerDown('actions', e)}
+          onPointerMove={(e) => handleMenuGripPointerMove('actions', e)}
+          onPointerUp={(e) => handleMenuGripPointerUp('actions', e)}
+          onPointerCancel={(e) => handleMenuGripPointerUp('actions', e)}
+          style={{ touchAction: 'none' }}
+          className="min-h-[42px] min-w-[28px] px-1 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 flex items-center justify-center cursor-grab active:cursor-grabbing shrink-0"
+        >
+          <GripVertical className="w-4 h-4" />
+        </button>
+
+        {menuPrefs.actions.collapsed ? (
+          <button
+            type="button"
+            onClick={() => toggleMenuCollapsed('actions')}
+            className="min-h-[42px] px-2.5 rounded-xl text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+            <span>Bewerken</span>
+            <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
+          </button>
+        ) : (
+          <>
+            <div className="flex items-center gap-1 overflow-x-auto">
+              {!readOnly && (
+                <>
+                  <button
+                    type="button"
+                    disabled={!selectedNode}
+                    onClick={() => selectedNode && onAddChildNode(selectedNode.id)}
+                    title="Subknooppunt toevoegen (Tab)"
+                    className="min-h-[42px] px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-xs sm:text-sm font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Subtak</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={!selectedNode}
+                    onClick={() => selectedNode && onAddSiblingNode(selectedNode.id)}
+                    title="Broer/zus-knooppunt toevoegen (Enter)"
+                    className="min-h-[42px] min-w-[42px] px-2.5 py-2 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 text-xs sm:text-sm font-medium flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <GitBranch className="w-4 h-4" />
+                    <span className="hidden xl:inline">Zustertak</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={!selectedNode}
+                    onClick={() => selectedNode && setLinkSourceId(selectedNode.id)}
+                    title="Dwarsverbinding leggen"
+                    className={`min-h-[42px] min-w-[42px] px-2.5 py-2 rounded-xl text-xs sm:text-sm font-medium flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+                      linkSourceId
+                        ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                        : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40'
+                    }`}
+                  >
+                    <Link2 className="w-4 h-4" />
+                    <span className="hidden xl:inline">Verbinden</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={!selectedNode || selectedNode.parentId === null}
+                    onClick={() => selectedNode && onDeleteNode(selectedNode.id)}
+                    title="Knooppunt verwijderen (Delete)"
+                    className="min-h-[42px] min-w-[42px] px-2 py-2 rounded-xl text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 disabled:opacity-35 flex items-center justify-center cursor-pointer shrink-0"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+
+                  <div className="w-px h-6 bg-slate-200 dark:bg-slate-800 mx-0.5 shrink-0" />
+                </>
+              )}
+
               <button
                 type="button"
-                disabled={!selectedNode}
-                onClick={() => selectedNode && onAddChildNode(selectedNode.id)}
-                title="Subknooppunt toevoegen (Tab)"
-                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-xs sm:text-sm font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                disabled={!canUndo}
+                onClick={onUndo}
+                title="Ongedaan maken (Ctrl+Z)"
+                className="min-h-[42px] min-w-[42px] px-2 py-2 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 flex items-center justify-center cursor-pointer shrink-0"
               >
-                <Plus className="w-4 h-4" />
-                <span>Subtak</span>
+                <Undo2 className="w-4 h-4" />
               </button>
-
               <button
                 type="button"
-                disabled={!selectedNode}
-                onClick={() => selectedNode && onAddSiblingNode(selectedNode.id)}
-                title="Broer/zus-knooppunt toevoegen (Enter)"
-                className="min-h-[44px] px-3 py-2 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 text-xs sm:text-sm font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                disabled={!canRedo}
+                onClick={onRedo}
+                title="Opnieuw uitvoeren (Ctrl+Y)"
+                className="min-h-[42px] min-w-[42px] px-2 py-2 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 flex items-center justify-center cursor-pointer shrink-0"
               >
-                <GitBranch className="w-4 h-4" />
-                <span className="hidden sm:inline">Zustertak</span>
+                <Redo2 className="w-4 h-4" />
               </button>
+            </div>
 
-              <button
-                type="button"
-                disabled={!selectedNode}
-                onClick={() => selectedNode && setLinkSourceId(selectedNode.id)}
-                title="Dwarsverbinding leggen"
-                className={`min-h-[44px] min-w-[44px] px-3 py-2 rounded-xl text-xs sm:text-sm font-medium flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-                  linkSourceId
-                    ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
-                    : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40'
-                }`}
-              >
-                <Link2 className="w-4 h-4" />
-                <span className="hidden md:inline">Verbinden</span>
-              </button>
+            <button
+              type="button"
+              onClick={() => toggleMenuCollapsed('actions')}
+              title="Menu inklappen"
+              aria-label="Actiemenu inklappen"
+              className="min-h-[42px] min-w-[34px] rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer shrink-0"
+            >
+              <ChevronDown className="w-4 h-4" />
+            </button>
+          </>
+        )}
+      </div>
 
-              <button
-                type="button"
-                disabled={!selectedNode || selectedNode.parentId === null}
-                onClick={() => selectedNode && onDeleteNode(selectedNode.id)}
-                title="Knooppunt verwijderen (Delete)"
-                className="min-h-[44px] min-w-[44px] px-2.5 py-2 rounded-xl text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 disabled:opacity-35 flex items-center justify-center cursor-pointer"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
+      {/* Floating Menu 4: Zoom & Weergave (Movable + Collapsible) */}
+      <div
+        ref={(el) => {
+          menuRefs.current.zoom = el;
+        }}
+        data-canvas-ui
+        style={{
+          left: computedPositions.zoom.x,
+          top: computedPositions.zoom.y,
+        }}
+        className={`absolute z-20 flex items-center gap-1 p-1.5 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm max-w-[calc(100%-16px)] ${
+          draggingMenuId === 'zoom' ? 'ring-2 ring-blue-500/40 shadow-md z-30' : ''
+        }`}
+      >
+        <button
+          type="button"
+          title="Versleep zoommenu"
+          aria-label="Versleep zoommenu"
+          onPointerDown={(e) => handleMenuGripPointerDown('zoom', e)}
+          onPointerMove={(e) => handleMenuGripPointerMove('zoom', e)}
+          onPointerUp={(e) => handleMenuGripPointerUp('zoom', e)}
+          onPointerCancel={(e) => handleMenuGripPointerUp('zoom', e)}
+          style={{ touchAction: 'none' }}
+          className="min-h-[42px] min-w-[28px] px-1 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 flex items-center justify-center cursor-grab active:cursor-grabbing shrink-0"
+        >
+          <GripVertical className="w-4 h-4" />
+        </button>
 
-              <div className="w-px h-6 bg-slate-200 dark:bg-slate-800 mx-0.5" />
-            </>
-          )}
-
+        {menuPrefs.zoom.collapsed ? (
           <button
             type="button"
-            disabled={!canUndo}
-            onClick={onUndo}
-            title="Ongedaan maken (Ctrl+Z)"
-            className="min-h-[44px] min-w-[44px] px-2.5 py-2 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 flex items-center justify-center cursor-pointer"
+            onClick={() => toggleMenuCollapsed('zoom')}
+            className="min-h-[42px] px-2.5 rounded-xl text-xs font-mono tabular-nums font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
           >
-            <Undo2 className="w-4 h-4" />
+            <span>{Math.round(viewport.zoom * 100)}%</span>
+            <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
           </button>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={() => setViewport((p) => ({ ...p, zoom: Math.max(0.25, p.zoom * 0.85) }))}
+              title="Uitzoomen"
+              aria-label="Uitzoomen"
+              className="min-h-[42px] min-w-[40px] rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer"
+            >
+              <ZoomOut className="w-4 h-4" />
+            </button>
+            <span className="px-1.5 text-xs font-mono tabular-nums text-slate-600 dark:text-slate-300 min-w-[44px] text-center">
+              {Math.round(viewport.zoom * 100)}%
+            </span>
+            <button
+              type="button"
+              onClick={() => setViewport((p) => ({ ...p, zoom: Math.min(2.4, p.zoom * 1.15) }))}
+              title="Inzoomen"
+              aria-label="Inzoomen"
+              className="min-h-[42px] min-w-[40px] rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer"
+            >
+              <ZoomIn className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={fitToScreen}
+              title="Passend maken"
+              className="min-h-[42px] px-2.5 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5 text-xs font-medium whitespace-nowrap cursor-pointer"
+            >
+              <Maximize2 className="w-4 h-4" />
+              <span className="hidden md:inline">Passend</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => toggleMenuCollapsed('zoom')}
+              title="Menu inklappen"
+              aria-label="Zoommenu inklappen"
+              className="min-h-[42px] min-w-[34px] rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer shrink-0"
+            >
+              <ChevronDown className="w-4 h-4" />
+            </button>
+          </>
+        )}
+        {hasCustomizedMenus && (
           <button
             type="button"
-            disabled={!canRedo}
-            onClick={onRedo}
-            title="Opnieuw uitvoeren (Ctrl+Y)"
-            className="min-h-[44px] min-w-[44px] px-2.5 py-2 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 flex items-center justify-center cursor-pointer"
+            onClick={resetAllMenus}
+            title="Alle menu's terugzetten naar standaardpositie"
+            aria-label="Alle menu's terugzetten"
+            className="min-h-[42px] min-w-[38px] rounded-xl text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 flex items-center justify-center cursor-pointer shrink-0"
           >
-            <Redo2 className="w-4 h-4" />
+            <RotateCcw className="w-4 h-4" />
           </button>
-        </div>
-
-        {/* Zoom Controls */}
-        <div className="pointer-events-auto flex items-center gap-1 p-1.5 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm">
-          <button
-            type="button"
-            onClick={() => setViewport((p) => ({ ...p, zoom: Math.max(0.25, p.zoom * 0.85) }))}
-            title="Uitzoomen"
-            className="min-h-[44px] min-w-[44px] rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer"
-          >
-            <ZoomOut className="w-4 h-4" />
-          </button>
-          <span className="px-2 text-xs font-mono tabular-nums text-slate-600 dark:text-slate-300 min-w-[48px] text-center">
-            {Math.round(viewport.zoom * 100)}%
-          </span>
-          <button
-            type="button"
-            onClick={() => setViewport((p) => ({ ...p, zoom: Math.min(2.4, p.zoom * 1.15) }))}
-            title="Inzoomen"
-            className="min-h-[44px] min-w-[44px] rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer"
-          >
-            <ZoomIn className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={fitToScreen}
-            title="Passend maken"
-            className="min-h-[44px] px-3 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5 text-xs font-medium whitespace-nowrap cursor-pointer"
-          >
-            <Maximize2 className="w-4 h-4" />
-            <span className="hidden sm:inline">Passend</span>
-          </button>
-        </div>
+        )}
       </div>
     </div>
   );
