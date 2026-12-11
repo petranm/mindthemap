@@ -605,9 +605,14 @@ export default function App() {
           <button
             type="button"
             onClick={() => setActiveTab('workspace')}
-            className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex items-center gap-2.5 text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            DenkVeld
+            <img
+              src="/pwa-192x192.png"
+              alt="DenkVeld icoon"
+              className="w-7 h-7 rounded-lg shrink-0"
+            />
+            <span>DenkVeld</span>
           </button>
         </div>
 

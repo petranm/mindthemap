@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="dv-bg-full" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2563EB" />
+      <stop offset="100%" stop-color="#1E40AF" />
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="512" height="512" fill="url(#dv-bg-full)" />
+  <g transform="translate(56, 56) scale(0.78125)">
+    <path d="M236 256 C276 256, 286 156, 356 156" stroke="#FFFFFF" stroke-width="24" stroke-linecap="round" stroke-opacity="0.92" />
+    <path d="M236 256 C286 256, 294 256, 376 256" stroke="#93C5FD" stroke-width="22" stroke-linecap="round" />
+    <path d="M236 256 C276 256, 286 356, 356 356" stroke="#FFFFFF" stroke-width="24" stroke-linecap="round" stroke-opacity="0.92" />
+    <path d="M168 256 C138 256, 134 184, 108 184" stroke="#93C5FD" stroke-width="20" stroke-linecap="round" />
+    <path d="M168 256 C138 256, 134 328, 108 328" stroke="#93C5FD" stroke-width="20" stroke-linecap="round" />
+    <circle cx="204" cy="256" r="54" fill="#FFFFFF" />
+    <circle cx="204" cy="256" r="22" fill="#2563EB" />
+    <circle cx="364" cy="156" r="34" fill="#FFFFFF" />
+    <circle cx="386" cy="256" r="28" fill="#DBEAFE" />
+    <circle cx="364" cy="356" r="34" fill="#FFFFFF" />
+    <circle cx="104" cy="184" r="24" fill="#DBEAFE" />
+    <circle cx="104" cy="328" r="24" fill="#DBEAFE" />
+  </g>
+</svg>

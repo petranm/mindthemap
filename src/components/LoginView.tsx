@@ -17,6 +17,7 @@ import {
   requestPasswordReset,
   resendVerificationEmail,
 } from '../lib/api';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface LoginViewProps {
   needsVerification?: boolean;
@@ -122,7 +123,14 @@ export const LoginView: React.FC<LoginViewProps> = ({
         {/* Left editorial overview */}
         <div className="lg:col-span-6 flex flex-col justify-between bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 sm:p-10">
           <div>
-            <div className="text-sm font-semibold text-blue-600 dark:text-blue-400">DenkVeld</div>
+            <div className="flex items-center gap-2.5">
+              <img
+                src="/pwa-192x192.png"
+                alt="DenkVeld icoon"
+                className="w-8 h-8 rounded-lg shadow-xs"
+              />
+              <span className="text-sm font-semibold text-blue-600 dark:text-blue-400">DenkVeld</span>
+            </div>
             <h1 className="mt-3 text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 dark:text-slate-100 text-balance">
               Mindmaps maken en bewaren op uw eigen apparaat
             </h1>
@@ -178,10 +186,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
             </div>
           </div>
 
-          <div className="mt-8 pt-6 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-            <span>Export: PDF, PNG, SVG, Markdown, JSON</span>
-            <span aria-hidden="true">·</span>
-            <span>Lokale IndexedDB-kluis + Firebase Auth</span>
+          <div className="mt-8 pt-6 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
+            <div className="flex items-center gap-2">
+              <span>Export: PDF, PNG, SVG, Markdown, JSON</span>
+              <span aria-hidden="true">·</span>
+              <span>Lokale IndexedDB-kluis + Firebase Auth</span>
+            </div>
+            <PWAInstallButton variant="compact" />
           </div>
         </div>
 

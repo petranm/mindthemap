@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { X, KeyRound, LogOut, Sun, Moon, MonitorSmartphone } from 'lucide-react';
 import { changePassword, detectDeviceLabel } from '../lib/api';
 import type { UserProfile } from '../types';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface AccountModalProps {
   user: UserProfile;
@@ -89,19 +90,22 @@ export const AccountModal: React.FC<AccountModalProps> = ({
 
         <div className="p-6 space-y-6">
           {/* Device & Theme */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pb-5 border-b border-slate-100 dark:border-slate-800">
-            <div className="flex items-center gap-2.5 text-xs text-slate-600 dark:text-slate-400">
-              <MonitorSmartphone className="w-4 h-4" />
-              <span>Huidig apparaat: {detectDeviceLabel()}</span>
+          <div className="space-y-3 pb-5 border-b border-slate-100 dark:border-slate-800">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 text-xs text-slate-600 dark:text-slate-400">
+                <MonitorSmartphone className="w-4 h-4" />
+                <span>Huidig apparaat: {detectDeviceLabel()}</span>
+              </div>
+              <button
+                type="button"
+                onClick={onToggleDarkMode}
+                className="min-h-[40px] px-3.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-medium text-slate-800 dark:text-slate-200 flex items-center gap-2 cursor-pointer"
+              >
+                {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+                <span>{darkMode ? 'Lichte weergave' : 'Donkere weergave'}</span>
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={onToggleDarkMode}
-              className="min-h-[40px] px-3.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-medium text-slate-800 dark:text-slate-200 flex items-center gap-2 cursor-pointer"
-            >
-              {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-              <span>{darkMode ? 'Lichte weergave' : 'Donkere weergave'}</span>
-            </button>
+            <PWAInstallButton variant="card" />
           </div>
 
           {/* Change Password Form */}
